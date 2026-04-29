@@ -1,18 +1,8 @@
-
+import { DataSourcePlugin } from '@grafana/data';
 import { GnocchiDatasource } from './datasource';
-import { GnocchiDatasourceQueryCtrl } from './query_ctrl';
+import { ConfigEditor } from './ConfigEditor';
+import { QueryEditor } from './QueryEditor';
 
-class GnocchiConfigCtrl {
-    static templateUrl = 'partials/config.html';
-}
-
-class GnocchiQueryOptionsCtrl {
-    static templateUrl = 'partials/query.options.html';
-}
-
-export {
-  GnocchiDatasource as Datasource,
-  GnocchiDatasourceQueryCtrl as QueryCtrl,
-  GnocchiConfigCtrl as ConfigCtrl,
-  GnocchiQueryOptionsCtrl as QueryOptionsCtrl,
-};
+export const plugin = new DataSourcePlugin(GnocchiDatasource)
+  .setConfigEditor(ConfigEditor)
+  .setQueryEditor(QueryEditor);

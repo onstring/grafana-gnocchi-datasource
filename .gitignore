@@ -25,3 +25,6 @@ build/Release
 node_modules
 src/.baseDir.ts
 .tscache
+
+# Plugin build output (webpack + mage write here at build time)
+dist/

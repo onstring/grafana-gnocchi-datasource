@@ -13,26 +13,29 @@ module.exports = function(grunt) {
 
     ts: {
       dist: {
-          src: ['src/**/*.ts'],
+          src: ['src/**/*.ts', 'src/**/*.tsx'],
           dest: 'dist/',
           options: {
               rootDir: "src/",
-              target: 'es5',
+              target: 'ES2018',
               module: 'commonjs',
+              jsx: 'react',
               sourceMap: true,
               emitDecoratorMetadata: true,
               experimentalDecorators: true,
               removeComments: false,
               noImplicitAny: false,
+              esModuleInterop: true,
+              allowSyntheticDefaultImports: true,
               moduleResolution: "node",
-              lib: ["dom", "es2015", "es5", "es6"],
+              lib: ["dom", "es2018"],
               typeRoots: ["node_modules/@types"],
           }
       },
     },
 
     tslint: {
-      source: { files: { src: ['src/**/*.ts'] }},
+      source: { files: { src: ['src/**/*.ts', 'src/**/*.tsx'] }},
       options: { configuration: 'tslint.json' }
     },
 
