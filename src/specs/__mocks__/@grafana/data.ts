@@ -1,4 +1,4 @@
-// Minimal stub of @grafana/data for unit tests
+// Minimal stub of @grafana/data for unit tests.
 export class DataSourceApi {
   name: string;
   id: number;

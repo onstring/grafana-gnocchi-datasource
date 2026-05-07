@@ -1,6 +1,7 @@
 module.exports = {
   testEnvironment: 'jsdom',
   testMatch: ['**/specs/**/*.test.ts', '**/specs/**/*.test.tsx'],
+  modulePathIgnorePatterns: ['<rootDir>/grafana-plugin-examples/', '<rootDir>/dist/'],
 
   transform: {
     '^.+\\.tsx?$': ['ts-jest', {

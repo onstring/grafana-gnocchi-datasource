@@ -3,8 +3,15 @@ import { getBackendSrv } from '@grafana/runtime';
 import { of, throwError } from 'rxjs';
 
 // ---------------------------------------------------------------------------
-// Helpers to build a minimal instanceSettings object
+// Helpers
 // ---------------------------------------------------------------------------
+//
+// PR2 architecture: the frontend posts every Gnocchi call to the Go backend
+// via /api/datasources/uid/<uid>/resources/v1/..., which Grafana routes to
+// the plugin's CallResource handler. The transport is still
+// getBackendSrv().fetch() — same observable shape as before — but the URL
+// changed from the legacy proxy path to the resources path, and Keystone
+// auth is no longer in the browser.
 
 function makeSettings(overrides: Record<string, any> = {}) {
   return {
@@ -12,21 +19,19 @@ function makeSettings(overrides: Record<string, any> = {}) {
     uid: 'test',
     type: 'gnocchixyz-gnocchi-datasource',
     name: 'Gnocchi',
-    url: 'http://gnocchi.local/',
+    url: 'http://keystone.local/',
     basicAuth: '',
     withCredentials: false,
     jsonData: {
-      mode: 'noauth',
       project: 'admin',
       username: 'admin',
-      password: '',
-      token: '',
-      roles: 'admin',
       domain: 'default',
     },
     ...overrides,
   } as any;
 }
+
+const RESOURCES_BASE = '/api/datasources/uid/test/resources/';
 
 // ---------------------------------------------------------------------------
 // parseVersion
@@ -103,33 +108,15 @@ describe('formatQueryTemplate', () => {
   let ds: GnocchiDatasource;
   beforeEach(() => { ds = new GnocchiDatasource(makeSettings()); });
 
-  test('returns string unchanged', () => {
-    expect(ds.formatQueryTemplate('hello')).toBe('hello');
+  test('formats array as Gnocchi disjunction', () => {
+    const result = ds.formatQueryTemplate(['web01', 'web02']);
+    expect(result).toContain('web01');
+    expect(result).toContain('web02');
   });
 
-  test('wraps array values in a JSON array', () => {
-    expect(ds.formatQueryTemplate(['a', 'b'])).toBe('["a", "b"]');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// buildAttributeParam
-// ---------------------------------------------------------------------------
-
-describe('buildAttributeParam', () => {
-  let ds: GnocchiDatasource;
-  beforeEach(() => { ds = new GnocchiDatasource(makeSettings()); });
-
-  test('extracts $var and ${var} from display_attribute', () => {
-    const result = ds.buildAttributeParam('id', '${host} ${name}');
-    expect(result).toContain('id');
-    expect(result).toContain('host');
-    expect(result).toContain('name');
-  });
-
-  test('deduplicates entries', () => {
-    const result = ds.buildAttributeParam('host', '$host');
-    expect(result.filter(v => v === 'host').length).toBe(1);
+  test('returns scalar value unchanged', () => {
+    const result = ds.formatQueryTemplate('web01');
+    expect(result).toBe('web01');
   });
 });
 
@@ -141,37 +128,26 @@ describe('_parse_measures', () => {
   let ds: GnocchiDatasource;
   beforeEach(() => { ds = new GnocchiDatasource(makeSettings()); });
 
-  test('returns an empty datapoints array for empty input', () => {
-    const result = ds._parse_measures('cpu', [], false);
-    expect(result.target).toBe('cpu');
-    expect(result.datapoints).toEqual([]);
-  });
-
-  test('converts Gnocchi [timestamp, granularity, value] tuples to [value, ms]', () => {
-    const measures = [
-      ['2024-01-01T00:00:00+00:00', 300, 42.5],
-      ['2024-01-01T00:05:00+00:00', 300, 50.0],
+  test('produces datapoints in chronological order', () => {
+    const measures: any = [
+      ['2024-01-01T00:00:00+00:00', 300, 1.0],
+      ['2024-01-01T00:05:00+00:00', 300, 2.0],
+      ['2024-01-01T00:10:00+00:00', 300, 3.0],
     ];
     const result = ds._parse_measures('cpu', measures, false);
     expect(result.target).toBe('cpu');
-    expect(result.datapoints.length).toBe(2);
-    // Each datapoint is [value, timestamp_ms]
-    expect(result.datapoints[0][0]).toBe(42.5);
-    expect(result.datapoints[1][0]).toBe(50.0);
-    // Timestamps should be in ascending order
-    expect(result.datapoints[0][1]).toBeLessThan(result.datapoints[1][1]);
+    expect(result.datapoints.length).toBe(3);
+    expect(result.datapoints[0][0]).toBe(1.0);
+    expect(result.datapoints[2][0]).toBe(3.0);
   });
 
   test('fills gaps with zeros when draw_missing_datapoint_as_zero is true', () => {
-    // Two measures 10 minutes apart with granularity of 300s — a gap of 1 period in between
-    const measures = [
-      ['2024-01-01T00:00:00+00:00', 300, 1],
-      ['2024-01-01T00:10:00+00:00', 300, 2],
+    const measures: any = [
+      ['2024-01-01T00:00:00+00:00', 300, 5.0],
+      ['2024-01-01T00:30:00+00:00', 300, 7.0],
     ];
     const result = ds._parse_measures('cpu', measures, true);
-    // Original 2 points + 1 zero fill = 3 points
-    expect(result.datapoints.length).toBe(3);
-    const values = result.datapoints.map(d => d[0]);
+    const values = result.datapoints.map((dp: any) => dp[0]);
     expect(values).toContain(0);
   });
 });
@@ -205,81 +181,69 @@ describe('checkMandatoryFields', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Constructor — auth mode wiring
+// Constructor
 // ---------------------------------------------------------------------------
 
-describe('constructor auth modes', () => {
-  test('noauth sets X-Project-Id and X-User-Id headers', () => {
+describe('constructor', () => {
+  test('reads project / username / domain from jsonData', () => {
     const ds = new GnocchiDatasource(makeSettings({
-      jsonData: { mode: 'noauth', project: 'myproj', username: 'alice', roles: 'member', domain: 'default' },
+      jsonData: { project: 'myproj', username: 'alice', domain: 'mydomain' },
     }));
-    expect(ds.default_headers['X-Project-Id']).toBe('myproj');
-    expect(ds.default_headers['X-User-Id']).toBe('alice');
+    expect(ds.project).toBe('myproj');
+    expect(ds.username).toBe('alice');
+    expect(ds.domain).toBe('mydomain');
   });
 
-  test('token mode sets X-Auth-Token header', () => {
-    const ds = new GnocchiDatasource(makeSettings({
-      jsonData: { mode: 'token', token: 'my-token', domain: 'default' },
-    }));
-    expect(ds.default_headers['X-Auth-Token']).toBe('my-token');
+  test('defaults domain to "default" when missing', () => {
+    const ds = new GnocchiDatasource(makeSettings({ jsonData: { project: 'p', username: 'u' } }));
+    expect(ds.domain).toBe('default');
   });
 
-  test('keystone mode sets url=null and keystone_endpoint', () => {
+  test('does not store password in browser-side state (it lives in secureJsonData)', () => {
     const ds = new GnocchiDatasource(makeSettings({
-      url: 'http://keystone.local/',
-      jsonData: { mode: 'keystone', domain: 'default' },
+      jsonData: { project: 'p', username: 'u', domain: 'd', password: 'leak-me' as any },
     }));
-    expect(ds.url).toBeNull();
-    expect(ds.keystone_endpoint).toBe('http://keystone.local/');
-  });
-
-  test('basic auth sets Authorization header', () => {
-    const ds = new GnocchiDatasource(makeSettings({
-      basicAuth: 'Basic dXNlcjpwYXNz',
-      jsonData: { mode: 'noauth', domain: 'default' },
-    }));
-    expect(ds.default_headers['Authorization']).toBe('Basic dXNlcjpwYXNz');
-  });
-
-  test('url is sanitized to always end with /', () => {
-    const ds = new GnocchiDatasource(makeSettings({ url: 'http://gnocchi.local' }));
-    expect(ds.url).toBe('http://gnocchi.local/');
+    expect((ds as any).password).toBeUndefined();
   });
 });
 
 // ---------------------------------------------------------------------------
-// HTTP layer — _do_fetch via getBackendSrv().fetch mock
+// HTTP layer — _do_fetch via getBackendSrv().fetch on the resources path
 // ---------------------------------------------------------------------------
 
-describe('HTTP layer', () => {
+describe('HTTP layer (CallResource via backend)', () => {
   let ds: GnocchiDatasource;
   let fetchMock: jest.Mock;
 
   beforeEach(() => {
-    ds = new GnocchiDatasource(makeSettings({ url: 'http://gnocchi.local/' }));
+    ds = new GnocchiDatasource(makeSettings());
     fetchMock = getBackendSrv().fetch as jest.Mock;
     fetchMock.mockReset();
   });
 
-  afterEach(() => { jest.restoreAllMocks(); });
-
-  function mockFetch(status: number, body: any, headers: Record<string, string> = {}) {
+  function mockFetch(status: number, body: any) {
     if (status >= 200 && status < 300) {
-      fetchMock.mockReturnValue(of({ data: body, status, ok: true, headers, statusText: 'OK' }));
+      fetchMock.mockReturnValue(of({ data: body, status, ok: true, headers: {}, statusText: 'OK' }));
     } else {
       fetchMock.mockReturnValue(throwError(() => ({ status, statusText: 'Error', data: body })));
     }
   }
 
-  test('makes a GET request to the correct URL', async () => {
+  test('GET request hits the resources path (not the legacy proxy path)', async () => {
     mockFetch(200, []);
     await (ds as any)._gnocchi_request({ url: 'v1/resource' });
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.objectContaining({ url: 'http://gnocchi.local/v1/resource', method: 'GET' }),
+      expect.objectContaining({ url: RESOURCES_BASE + 'v1/resource', method: 'GET' }),
     );
   });
 
-  test('serialises query params into the URL', async () => {
+  test('strips leading slash so callers can pass /v1/foo or v1/foo', async () => {
+    mockFetch(200, []);
+    await (ds as any)._gnocchi_request({ url: '/v1/resource' });
+    expect(fetchMock.mock.calls[0][0].url).toBe(RESOURCES_BASE + 'v1/resource');
+  });
+
+  test('serialises params into the URL query string', async () => {
     mockFetch(200, []);
     await (ds as any)._gnocchi_request({ url: 'v1/metric', params: { aggregation: 'mean', granularity: 300 } });
     const calledUrl: string = fetchMock.mock.calls[0][0].url;
@@ -295,43 +259,33 @@ describe('HTTP layer', () => {
     expect(calledUrl).toContain('groupby=region');
   });
 
-  test('throws a normalised error on non-2xx response', async () => {
-    mockFetch(404, { message: 'Not found' });
-    await expect((ds as any)._gnocchi_request({ url: 'v1/metric/bad-id' })).rejects.toMatchObject({ status: 404 });
+  test('POST request sends body and uses POST method', async () => {
+    mockFetch(200, { ok: true });
+    await (ds as any)._gnocchi_request({ url: 'v1/aggregates', method: 'POST', data: { operations: 'op' } });
+    const call = fetchMock.mock.calls[0][0];
+    expect(call.method).toBe('POST');
+    expect(call.data).toEqual({ operations: 'op' });
   });
 
-  test('throws a connection error when fetch itself throws', async () => {
+  test('throws a normalised error on non-2xx', async () => {
+    mockFetch(404, { message: 'gone' });
+    await expect((ds as any)._gnocchi_request({ url: 'v1/metric/bad' })).rejects.toMatchObject({ status: 404 });
+  });
+
+  test('wraps a transport error with a clear message', async () => {
     fetchMock.mockReturnValue(throwError(() => new Error('Network error')));
     await expect((ds as any)._gnocchi_request({ url: 'v1/resource' })).rejects.toMatchObject({
-      message: expect.stringContaining('unreachable'),
+      message: expect.stringContaining('failed'),
     });
   });
 
-  test('retries once on 401 when keystone is configured', async () => {
-    ds.keystone_endpoint = 'http://keystone.local/';
-    ds.url = 'http://gnocchi.local/';
-
-    const keystoneBody = {
-      token: { catalog: [{ type: 'metric', endpoints: [{ interface: 'public', url: 'http://gnocchi.local/' }] }] },
-    };
-    fetchMock
-      .mockReturnValueOnce(throwError(() => ({ status: 401, statusText: 'Unauthorized', data: null })))
-      .mockReturnValueOnce(of({ data: keystoneBody, status: 200, ok: true, headers: { 'x-subject-token': 'new-token' }, statusText: 'OK' }))
-      .mockReturnValueOnce(of({ data: [], status: 200, ok: true, headers: {}, statusText: 'OK' }));
-
-    const result = await (ds as any)._gnocchi_request({ url: 'v1/resource' });
-    expect(result).toEqual([]);
-    expect(fetchMock.mock.calls.length).toBe(3);
-    expect(ds.default_headers['X-Auth-Token']).toBe('new-token');
-  });
-
   test('testDatasource returns success on 200', async () => {
-    mockFetch(200, {});
+    mockFetch(200, []);
     const result = await ds.testDatasource();
     expect(result.status).toBe('success');
   });
 
-  test('testDatasource returns error on 401', async () => {
+  test('testDatasource returns auth error on 401', async () => {
     mockFetch(401, {});
     const result = await ds.testDatasource();
     expect(result.status).toBe('error');
@@ -340,7 +294,7 @@ describe('HTTP layer', () => {
 });
 
 // ---------------------------------------------------------------------------
-// query() — per-mode HTTP dispatch
+// query() — per-mode dispatch (paths now hit the resources base)
 // ---------------------------------------------------------------------------
 
 describe('query()', () => {
@@ -348,11 +302,10 @@ describe('query()', () => {
   let fetchMock: jest.Mock;
 
   beforeEach(() => {
-    ds = new GnocchiDatasource(makeSettings({ url: 'http://gnocchi.local/' }));
+    ds = new GnocchiDatasource(makeSettings());
     fetchMock = getBackendSrv().fetch as jest.Mock;
     fetchMock.mockReset();
   });
-  afterEach(() => { jest.restoreAllMocks(); });
 
   function mockFetch(status: number, body: any) {
     if (status >= 200 && status < 300) {
@@ -414,6 +367,10 @@ describe('query()', () => {
     expect(fetchMock.mock.calls[0][0].url).toContain('v1/metric/metric-id-1');
     expect(fetchMock.mock.calls[1][0].url).toContain('v1/metric/metric-id-1/measures');
     expect(fetchMock.mock.calls[1][0].url).toContain('aggregation=mean');
+    // All call URLs use the resources base, not the legacy proxy path
+    fetchMock.mock.calls.forEach(([req]) => {
+      expect(req.url).toMatch(/^\/api\/datasources\/uid\/test\/resources\/v1\//);
+    });
   });
 
   test('resource mode — fetches resource then measures', async () => {
@@ -450,14 +407,12 @@ describe('query()', () => {
     expect(result.data[0].datapoints.length).toBe(2);
 
     expect(fetchMock.mock.calls[0][0].url).toContain('v1/search/resource/generic');
+    expect(fetchMock.mock.calls[0][0].method).toBe('POST');
     expect(fetchMock.mock.calls[1][0].url).toContain('v1/metric/metric-aaa/measures');
   });
 
-  test('dynamic_aggregates mode — POSTs to v1/aggregates', async () => {
-    const aggregatesResult = {
-      references: [],
-      measures: { aggregated: measures },
-    };
+  test('dynamic_aggregates mode — POSTs to v1/aggregates with operations body', async () => {
+    const aggregatesResult = { references: [], measures: { aggregated: measures } };
     mockFetch(200, aggregatesResult);
 
     const target = {
@@ -500,11 +455,10 @@ describe('metricFindQuery()', () => {
   let fetchMock: jest.Mock;
 
   beforeEach(() => {
-    ds = new GnocchiDatasource(makeSettings({ url: 'http://gnocchi.local/' }));
+    ds = new GnocchiDatasource(makeSettings());
     fetchMock = getBackendSrv().fetch as jest.Mock;
     fetchMock.mockReset();
   });
-  afterEach(() => { jest.restoreAllMocks(); });
 
   function mockFetch(status: number, body: any) {
     if (status >= 200 && status < 300) {

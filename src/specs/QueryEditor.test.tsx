@@ -55,10 +55,18 @@ function renderEditor(query: Partial<GnocchiQuery>, onChange = jest.fn(), onRunQ
   );
 }
 
-// All InlineFormLabel instances render as <label>. Use selector:'label' to
-// avoid false-positive matches against <option> text in the mode selector.
+// All field labels render as <label>. Use selector:'label' to avoid false-positive
+// matches against <option> text in the mode selector.
 const label = (text: string) => screen.getByText(text, { selector: 'label' });
 const queryLabel = (text: string) => screen.queryByText(text, { selector: 'label' });
+
+// In the new InlineField-based layout, the validation state is reflected by
+// data-invalid="true" on the wrapping <div data-testid="inline-field">.
+function fieldIsInvalid(labelText: string): boolean {
+  const lbl = screen.getByText(labelText, { selector: 'label' });
+  const wrapper = lbl.closest('[data-testid="inline-field"]');
+  return wrapper?.getAttribute('data-invalid') === 'true';
+}
 
 // ---------------------------------------------------------------------------
 // Mode-based conditional rendering
@@ -83,7 +91,7 @@ describe('QueryEditor — dynamic_aggregates mode', () => {
 
   test('shows Overlap and Fill fields', () => {
     renderEditor({ queryMode: 'dynamic_aggregates' });
-    expect(label('% of needed overlap')).toBeInTheDocument();
+    expect(label('% needed overlap')).toBeInTheDocument();
     expect(label('Fill')).toBeInTheDocument();
   });
 
@@ -146,7 +154,7 @@ describe('QueryEditor — resource_aggregation mode', () => {
 
   test('shows Overlap, Fill but not Missing datapoints switch', () => {
     renderEditor({ queryMode: 'resource_aggregation' });
-    expect(label('% of needed overlap')).toBeInTheDocument();
+    expect(label('% needed overlap')).toBeInTheDocument();
     expect(label('Fill')).toBeInTheDocument();
     expect(queryLabel('Missing datapoints as zero')).not.toBeInTheDocument();
   });
@@ -178,7 +186,7 @@ describe('QueryEditor — resource mode', () => {
     renderEditor({ queryMode: 'resource' });
     expect(label('Missing datapoints as zero')).toBeInTheDocument();
     expect(queryLabel('Reaggregator')).not.toBeInTheDocument();
-    expect(queryLabel('% of needed overlap')).not.toBeInTheDocument();
+    expect(queryLabel('% needed overlap')).not.toBeInTheDocument();
     expect(queryLabel('Fill')).not.toBeInTheDocument();
   });
 
@@ -217,32 +225,29 @@ describe('QueryEditor — metric mode', () => {
 // ---------------------------------------------------------------------------
 
 describe('QueryEditor — field validation errors', () => {
-  test('metric_id label gets error class when metric_id is empty in metric mode', async () => {
+  test('Metric ID field is marked invalid when metric_id is empty in metric mode', async () => {
     renderEditor({ queryMode: 'metric', metric_id: '' });
     await waitFor(() => expect(mockDatasource.getCompletionsCache).toHaveBeenCalled());
-    // metric mode validation does not depend on cacheReady — error shown immediately
-    expect(label('Metric ID')).toHaveClass('gf-form-label--error');
+    expect(fieldIsInvalid('Metric ID')).toBe(true);
   });
 
-  test('metric_id label has no error class when metric_id is set', async () => {
+  test('Metric ID field is not marked invalid when metric_id is set', async () => {
     renderEditor({ queryMode: 'metric', metric_id: 'some-id' });
     await waitFor(() => expect(mockDatasource.getCompletionsCache).toHaveBeenCalled());
-    expect(label('Metric ID')).not.toHaveClass('gf-form-label--error');
+    expect(fieldIsInvalid('Metric ID')).toBe(false);
   });
 
-  test('resource_id label gets error class when resource_id is empty in resource mode', async () => {
+  test('Resource ID field is marked invalid when resource_id is empty in resource mode', async () => {
     renderEditor({ queryMode: 'resource', resource_id: '', metric_name: 'cpu', aggregator: 'mean' });
     await waitFor(() => expect(mockDatasource.getCompletionsCache).toHaveBeenCalled());
-    expect(label('Resource ID')).toHaveClass('gf-form-label--error');
+    expect(fieldIsInvalid('Resource ID')).toBe(true);
   });
 
-  test('operations label gets error class when operations is empty in dynamic_aggregates mode', async () => {
+  test('Operations field is marked invalid when operations is empty in dynamic_aggregates mode', async () => {
     renderEditor({ queryMode: 'dynamic_aggregates', resource_search: '{}', operations: '' });
-    // dynamic_aggregates validation: both resource_search AND cacheReady must pass for query error
-    // but operations error is independent of cacheReady
     await waitFor(() => expect(mockDatasource.getCompletionsCache).toHaveBeenCalled());
     await waitFor(() => {
-      expect(label('Operations')).toHaveClass('gf-form-label--error');
+      expect(fieldIsInvalid('Operations')).toBe(true);
     });
   });
 });

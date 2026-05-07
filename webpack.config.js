@@ -41,7 +41,10 @@ module.exports = (env = {}) => ({
     ],
   },
   output: {
-    clean: true,
+    clean: {
+      // Preserve mage-built Go backend binaries (gpx_*) when webpack rewrites dist/.
+      keep: /^gpx_/,
+    },
     filename: '[name].js',
     path: path.join(__dirname, 'dist'),
     publicPath: `public/plugins/gnocchixyz-gnocchi-datasource/`,
@@ -55,7 +58,8 @@ module.exports = (env = {}) => ({
   plugins: [
     new CopyPlugin({
       patterns: [
-        { from: '../plugin.json', to: '.' },
+        { from: 'plugin.json', to: '.' },
+        { from: 'img', to: 'img', noErrorOnMissing: true },
         { from: '../README.md', to: '.' },
         { from: '../docs', to: 'docs', noErrorOnMissing: true },
       ],

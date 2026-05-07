@@ -8,6 +8,17 @@ export const InlineFormLabel = ({ children, className, tooltip }: any) => (
   <label className={className ?? ''}>{children}</label>
 );
 
+export const InlineField = ({ label, labelWidth, grow, children, tooltip, invalid }: any) => (
+  <div data-testid="inline-field" data-label={label} data-invalid={invalid ? 'true' : undefined}>
+    <label>{label}</label>
+    {children}
+  </div>
+);
+
+export const InlineFieldRow = ({ children }: any) => (
+  <div data-testid="inline-field-row">{children}</div>
+);
+
 export const Input = ({ value, onChange, onBlur, placeholder, type, 'data-testid': testId }: any) => (
   <input
     data-testid={testId}
@@ -17,6 +28,25 @@ export const Input = ({ value, onChange, onBlur, placeholder, type, 'data-testid
     onChange={onChange}
     onBlur={onBlur}
   />
+);
+
+export const SecretInput = ({ value, onChange, onReset, isConfigured, placeholder, 'data-testid': testId }: any) => (
+  <div data-testid="secret-input">
+    {isConfigured ? (
+      <>
+        <input data-testid={testId} value="configured" readOnly />
+        <button data-testid="secret-reset" onClick={onReset}>Reset</button>
+      </>
+    ) : (
+      <input
+        data-testid={testId}
+        value={value ?? ''}
+        placeholder={placeholder}
+        type="password"
+        onChange={onChange}
+      />
+    )}
+  </div>
 );
 
 export const Select = ({ value, options, onChange, width }: any) => (
@@ -56,5 +86,16 @@ export const CodeEditor = ({ value, onBlur, height, language }: any) => (
     data-language={language}
     defaultValue={value}
     onBlur={e => onBlur?.(e.target.value)}
+  />
+);
+
+export const TextArea = ({ value, onChange, onBlur, placeholder, rows }: any) => (
+  <textarea
+    data-testid="text-area"
+    rows={rows}
+    value={value ?? ''}
+    placeholder={placeholder}
+    onChange={onChange}
+    onBlur={onBlur}
   />
 );

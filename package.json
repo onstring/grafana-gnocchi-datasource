@@ -82,8 +82,11 @@
   },
   "scripts": {
     "build": "webpack --env production",
+    "build:backend": "mage -v build:linux build:darwin build:darwinARM64",
+    "build:all": "npm run build:backend && npm run build",
     "dev": "webpack --watch",
     "test": "jest",
+    "test:backend": "go test ./pkg/...",
     "typecheck": "tsc --noEmit"
   },
   "homepage": "https://github.com/gnocchixyz/grafana-gnocchi-datasource"

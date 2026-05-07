@@ -7,8 +7,8 @@
   "defaultMatchFormat": "glob",
   "metrics": true,
   "annotations": false,
-
-  "staticRoot": ".",
+  "backend": true,
+  "executable": "gpx_gnocchi",
 
   "info": {
     "description": "Gnocchi Datasource",
@@ -17,8 +17,8 @@
       "url": "https://github.com/gnocchixyz"
     },
     "logos": {
-        "small": "docs/gnocchi-logo.png",
-        "large": "docs/gnocchi-logo.png"
+        "small": "img/logo.png",
+        "large": "img/logo.png"
     },
     "links": [
       {"name": "Gnocchi", "url": "http://gnocchi.xyz"},

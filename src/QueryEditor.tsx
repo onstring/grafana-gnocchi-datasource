@@ -3,17 +3,20 @@ import { QueryEditorProps, SelectableValue } from '@grafana/data';
 import {
   AsyncSelect,
   Button,
-  CodeEditor,
-  InlineFormLabel,
+  InlineField,
+  InlineFieldRow,
   Input,
   Select,
   Switch,
+  TextArea,
 } from '@grafana/ui';
 import { GnocchiDatasource } from './datasource';
 import { GnocchiQuery, GnocchiDataSourceOptions } from './types';
 
 type Props = QueryEditorProps<GnocchiDatasource, GnocchiQuery, GnocchiDataSourceOptions>;
 type QueryMode = GnocchiQuery['queryMode'];
+
+const LABEL_WIDTH = 18;
 
 // ---------------------------------------------------------------------------
 // Static option lists
@@ -91,12 +94,10 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
   const [resourceTypes, setResourceTypes] = useState<string[]>(['generic']);
   const [aggregators, setAggregators] = useState<string[]>([]);
   const [metrics, setMetrics] = useState<string[]>([]);
-  // groupby is stored comma-separated in query.groupby; we parse it for the UI
   const [groupbySegments, setGroupbySegments] = useState<string[]>(
     q.groupby ? q.groupby.split(',').filter(Boolean) : [],
   );
 
-  // Load resource types once on mount
   useEffect(() => {
     datasource.getResourceTypes().then((results: any[]) => {
       const names = ['generic', ...results.filter((r: any) => r.name !== 'generic').map((r: any) => r.name)];
@@ -104,7 +105,6 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
     }).catch(() => {});
   }, [datasource]);
 
-  // Refresh completion cache when query shape changes
   useEffect(() => {
     datasource.getCompletionsCache(q, null).then((cache: any) => {
       setAggregators(cache?.aggregators ?? []);
@@ -113,17 +113,14 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.queryMode, q.resource_type, q.resource_search, q.metric_name, q.metric_id, q.resource_id, datasource]);
 
-  // Keep groupby segments in sync when groupby field changes externally
   useEffect(() => {
     setGroupbySegments(q.groupby ? q.groupby.split(',').filter(Boolean) : []);
   }, [q.groupby]);
 
-  // update: apply partial diff but don't run the query
   const update = useCallback((partial: Partial<GnocchiQuery>) => {
     onChange({ ...q, ...partial });
   }, [q, onChange]);
 
-  // run: apply partial diff and execute the query
   const run = useCallback((partial: Partial<GnocchiQuery>) => {
     onChange({ ...q, ...partial });
     onRunQuery();
@@ -179,6 +176,7 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
   const metricOptions: Array<SelectableValue<string>> = metrics.map(m => ({ label: m, value: m }));
 
   const showGroupBy = isMode('dynamic_aggregates') || isMode('resource_aggregation');
+  const showQueryEditor = isMode('resource_search', 'resource_aggregation', 'dynamic_aggregates');
 
   // -------------------------------------------------------------------------
   // Render
@@ -186,39 +184,39 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
 
   return (
     <div>
-      {/* Row 1 — Query type */}
-      <div className="gf-form-inline">
-        <InlineFormLabel width={10}>Query type</InlineFormLabel>
-        <Select
-          width={32}
-          options={QUERY_MODES}
-          value={q.queryMode}
-          onChange={v => run({ queryMode: v.value! })}
-        />
-      </div>
+      {/* Query type */}
+      <InlineFieldRow>
+        <InlineField label="Query type" labelWidth={LABEL_WIDTH} grow>
+          <Select
+            options={QUERY_MODES}
+            value={q.queryMode}
+            onChange={v => run({ queryMode: v.value! })}
+          />
+        </InlineField>
+      </InlineFieldRow>
 
-      {/* Row 2 — Resource type + resource_id / query / groupby */}
-      <div className="gf-form-inline">
-        {!isMode('metric') && (
-          <>
-            <InlineFormLabel width={10}>Resource type</InlineFormLabel>
+      {/* Resource type — its own row so it doesn't collide with the multi-line Query editor */}
+      {!isMode('metric') && (
+        <InlineFieldRow>
+          <InlineField label="Resource type" labelWidth={LABEL_WIDTH} grow>
             <Select
-              width={20}
               options={resourceTypes.map(t => ({ label: t, value: t }))}
               value={q.resource_type}
               onChange={v => run({ resource_type: v.value! })}
             />
-          </>
-        )}
+          </InlineField>
+        </InlineFieldRow>
+      )}
 
-        {isMode('resource') && (
-          <>
-            <InlineFormLabel
-              width={10}
-              className={hasError('resource_id') ? 'gf-form-label--error' : ''}
-            >
-              Resource ID
-            </InlineFormLabel>
+      {/* Resource ID (for queryMode=resource only) */}
+      {isMode('resource') && (
+        <InlineFieldRow>
+          <InlineField
+            label="Resource ID"
+            labelWidth={LABEL_WIDTH}
+            grow
+            invalid={hasError('resource_id')}
+          >
             <Input
               value={q.resource_id || ''}
               placeholder="resource id"
@@ -226,57 +224,62 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
               onChange={e => update({ resource_id: e.currentTarget.value })}
               onBlur={() => onRunQuery()}
             />
-          </>
-        )}
-
-        {isMode('resource_search', 'resource_aggregation', 'dynamic_aggregates') && (
-          <>
-            <InlineFormLabel
-              width={10}
-              className={hasError('query') ? 'gf-form-label--error' : ''}
-            >
-              Query
-            </InlineFormLabel>
-            <CodeEditor
-              height={80}
-              language="plaintext"
-              value={q.resource_search || ''}
-              onBlur={v => run({ resource_search: v })}
-              showMiniMap={false}
-              showLineNumbers={false}
-            />
-          </>
-        )}
-      </div>
-
-      {/* GroupBy row — only for dynamic_aggregates and resource_aggregation */}
-      {showGroupBy && (
-        <div className="gf-form-inline">
-          <InlineFormLabel width={10}>Group By</InlineFormLabel>
-          {groupbySegments.map((seg, i) => (
-            <AsyncSelect
-              key={i}
-              width={16}
-              value={{ label: seg, value: seg }}
-              loadOptions={() => loadGroupByOptions(i)}
-              defaultOptions
-              onChange={v => handleSetGroupBy(i, v)}
-            />
-          ))}
-          <Button variant="secondary" size="sm" icon="plus" onClick={handleAddGroupBy} />
-        </div>
+          </InlineField>
+        </InlineFieldRow>
       )}
 
-      {/* Row 3 — metric_id / operations / metric_name / aggregator / granularity */}
-      <div className="gf-form-inline">
-        {isMode('metric') && (
-          <>
-            <InlineFormLabel
-              width={10}
-              className={hasError('metric_id') ? 'gf-form-label--error' : ''}
-            >
-              Metric ID
-            </InlineFormLabel>
+      {/* Query (search filter / aggregates expression) — full-width row */}
+      {showQueryEditor && (
+        <InlineFieldRow>
+          <InlineField
+            label="Query"
+            labelWidth={LABEL_WIDTH}
+            grow
+            invalid={hasError('query')}
+            tooltip='Gnocchi resource search filter. Either a JSON object (e.g. {"=": {"type": "generic"}}) or a simple key=value expression.'
+          >
+            <TextArea
+              rows={3}
+              spellCheck={false}
+              value={q.resource_search || ''}
+              placeholder={`original_resource_id='global-stats'   or   {"=": {"type": "generic"}}`}
+              onChange={e => update({ resource_search: e.currentTarget.value })}
+              onBlur={() => onRunQuery()}
+            />
+          </InlineField>
+        </InlineFieldRow>
+      )}
+
+      {/* GroupBy */}
+      {showGroupBy && (
+        <InlineFieldRow>
+          <InlineField label="Group By" labelWidth={LABEL_WIDTH}>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {groupbySegments.map((seg, i) => (
+                <AsyncSelect
+                  key={i}
+                  width={16}
+                  value={{ label: seg, value: seg }}
+                  loadOptions={() => loadGroupByOptions(i)}
+                  defaultOptions
+                  onChange={v => handleSetGroupBy(i, v)}
+                />
+              ))}
+              <Button variant="secondary" size="sm" icon="plus" onClick={handleAddGroupBy} />
+            </div>
+          </InlineField>
+        </InlineFieldRow>
+      )}
+
+      {/* Metric ID (for queryMode=metric only) */}
+      {isMode('metric') && (
+        <InlineFieldRow>
+          <InlineField
+            label="Metric ID"
+            labelWidth={LABEL_WIDTH}
+            grow
+            invalid={hasError('metric_id')}
+          >
             <Input
               value={q.metric_id || ''}
               placeholder="metric id"
@@ -284,36 +287,40 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
               onChange={e => update({ metric_id: e.currentTarget.value })}
               onBlur={() => onRunQuery()}
             />
-          </>
-        )}
+          </InlineField>
+        </InlineFieldRow>
+      )}
 
-        {isMode('dynamic_aggregates') && (
-          <>
-            <InlineFormLabel
-              width={10}
-              className={hasError('operations') ? 'gf-form-label--error' : ''}
-            >
-              Operations
-            </InlineFormLabel>
-            <CodeEditor
-              height={80}
-              language="plaintext"
+      {/* Operations (dynamic_aggregates only) — full-width like Query */}
+      {isMode('dynamic_aggregates') && (
+        <InlineFieldRow>
+          <InlineField
+            label="Operations"
+            labelWidth={LABEL_WIDTH}
+            grow
+            invalid={hasError('operations')}
+            tooltip="Gnocchi aggregation expression, e.g. (metric metric-id mean)"
+          >
+            <TextArea
+              rows={3}
+              spellCheck={false}
               value={q.operations || ''}
-              onBlur={v => run({ operations: v })}
-              showMiniMap={false}
-              showLineNumbers={false}
+              placeholder="(metric metric-id mean)"
+              onChange={e => update({ operations: e.currentTarget.value })}
+              onBlur={() => onRunQuery()}
             />
-          </>
-        )}
+          </InlineField>
+        </InlineFieldRow>
+      )}
 
+      {/* Metric name + aggregator + granularity row */}
+      <InlineFieldRow>
         {isMode('resource', 'resource_search', 'resource_aggregation') && (
-          <>
-            <InlineFormLabel
-              width={10}
-              className={hasError('metric_name') ? 'gf-form-label--error' : ''}
-            >
-              {isMode('resource_search') ? 'Metric regex' : 'Metric name'}
-            </InlineFormLabel>
+          <InlineField
+            label={isMode('resource_search') ? 'Metric regex' : 'Metric name'}
+            labelWidth={LABEL_WIDTH}
+            invalid={hasError('metric_name')}
+          >
             <Select
               width={20}
               options={metricOptions}
@@ -321,92 +328,88 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
               allowCustomValue
               onChange={v => run({ metric_name: String(v.value ?? '') })}
             />
-          </>
+          </InlineField>
         )}
 
         {!isMode('dynamic_aggregates') && (
-          <>
-            <InlineFormLabel
-              width={10}
-              className={hasError('aggregator') ? 'gf-form-label--error' : ''}
-            >
-              Aggregator
-            </InlineFormLabel>
+          <InlineField label="Aggregator" labelWidth={LABEL_WIDTH} invalid={hasError('aggregator')}>
             <Select
               width={16}
               options={aggregatorOptions}
               value={q.aggregator || null}
               onChange={v => run({ aggregator: String(v.value ?? '') })}
             />
-          </>
+          </InlineField>
         )}
 
-        <InlineFormLabel width={10}>Granularity</InlineFormLabel>
-        <Input
-          width={10}
-          value={q.granularity || ''}
-          placeholder="seconds"
-          onChange={e => update({ granularity: e.currentTarget.value })}
-          onBlur={() => onRunQuery()}
-        />
-      </div>
+        <InlineField label="Granularity" labelWidth={LABEL_WIDTH}>
+          <Input
+            width={12}
+            value={q.granularity || ''}
+            placeholder="seconds"
+            onChange={e => update({ granularity: e.currentTarget.value })}
+            onBlur={() => onRunQuery()}
+          />
+        </InlineField>
+      </InlineFieldRow>
 
-      {/* Row 4 — reaggregator / overlap / fill / missing-datapoints */}
-      <div className="gf-form-inline">
+      {/* Reaggregator / overlap / fill / missing-datapoints row */}
+      <InlineFieldRow>
         {isMode('resource_aggregation') && (
-          <>
-            <InlineFormLabel width={10}>Reaggregator</InlineFormLabel>
+          <InlineField label="Reaggregator" labelWidth={LABEL_WIDTH}>
             <Select
               width={16}
               options={REAGGREGATORS}
               value={q.reaggregator || 'none'}
               onChange={v => run({ reaggregator: String(v.value ?? 'none') })}
             />
-          </>
+          </InlineField>
         )}
 
         {isMode('resource_aggregation', 'dynamic_aggregates') && (
           <>
-            <InlineFormLabel width={20}>% of needed overlap</InlineFormLabel>
-            <Input
-              width={8}
-              value={String(q.needed_overlap ?? 0)}
-              placeholder="0"
-              onChange={e => update({ needed_overlap: Number(e.currentTarget.value) })}
-              onBlur={() => onRunQuery()}
-            />
-            <InlineFormLabel width={5}>Fill</InlineFormLabel>
-            <Input
-              width={8}
-              value={String(q.fill ?? 0)}
-              placeholder="0"
-              onChange={e => update({ fill: Number(e.currentTarget.value) })}
-              onBlur={() => onRunQuery()}
-            />
+            <InlineField label="% needed overlap" labelWidth={LABEL_WIDTH}>
+              <Input
+                width={10}
+                value={String(q.needed_overlap ?? 0)}
+                placeholder="0"
+                onChange={e => update({ needed_overlap: Number(e.currentTarget.value) })}
+                onBlur={() => onRunQuery()}
+              />
+            </InlineField>
+            <InlineField label="Fill" labelWidth={LABEL_WIDTH}>
+              <Input
+                width={10}
+                value={String(q.fill ?? 0)}
+                placeholder="0"
+                onChange={e => update({ fill: Number(e.currentTarget.value) })}
+                onBlur={() => onRunQuery()}
+              />
+            </InlineField>
           </>
         )}
 
         {!isMode('resource_aggregation', 'dynamic_aggregates') && (
-          <>
-            <InlineFormLabel width={22}>Missing datapoints as zero</InlineFormLabel>
+          <InlineField label="Missing datapoints as zero" labelWidth={26}>
             <Switch
               value={q.draw_missing_datapoint_as_zero ?? true}
               onChange={e => run({ draw_missing_datapoint_as_zero: e.currentTarget.checked })}
             />
-          </>
+          </InlineField>
         )}
-      </div>
+      </InlineFieldRow>
 
-      {/* Row 5 — Label */}
-      <div className="gf-form-inline">
-        <InlineFormLabel width={10}>Label</InlineFormLabel>
-        <Input
-          value={q.label || ''}
-          placeholder="${resource_id} / $metric / $aggregation"
-          onChange={e => update({ label: e.currentTarget.value })}
-          onBlur={() => onRunQuery()}
-        />
-      </div>
+      {/* Label */}
+      <InlineFieldRow>
+        <InlineField label="Label" labelWidth={LABEL_WIDTH} grow>
+          <Input
+            value={q.label || ''}
+            placeholder="${resource_id} / $metric / $aggregation"
+            onChange={e => update({ label: e.currentTarget.value })}
+            onBlur={() => onRunQuery()}
+          />
+        </InlineField>
+      </InlineFieldRow>
     </div>
   );
 }

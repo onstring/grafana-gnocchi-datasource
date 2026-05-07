@@ -14,7 +14,6 @@ import { GnocchiQuery, GnocchiDataSourceOptions } from './types';
 interface GnocchiRequestOptions {
   url: string;
   method?: string;
-  headers?: Record<string, string>;
   params?: Record<string, any>;
   data?: any;
 }
@@ -29,17 +28,15 @@ interface GnocchiError {
 export class GnocchiDatasource extends DataSourceApi<GnocchiQuery, GnocchiDataSourceOptions> {
   version: number | null;
   supportMetrics: boolean;
-  default_headers: Record<string, string>;
-  withCredentials: boolean;
   domain: string;
   project: string;
   username: string;
-  password: string;
-  auth_mode: string;
-  roles: string;
-  url: string | null;
-  keystone_endpoint: string | null;
   resource_types: any;
+  // Per-instance CallResource base URL: /api/datasources/uid/<uid>/resources/
+  // Pre-computed from instanceSettings.uid in the constructor; every Gnocchi
+  // request is GET/POST to <resourcesBase><v1-path>, which Grafana forwards
+  // to the Go backend's /v1/* mux for Keystone auth + upstream Gnocchi call.
+  private readonly resourcesBase: string;
 
   private readonly templateSrv = getTemplateSrv();
 
@@ -55,43 +52,21 @@ export class GnocchiDatasource extends DataSourceApi<GnocchiQuery, GnocchiDataSo
     super(instanceSettings);
     this.supportMetrics = true;
     this.version = null;
-    this.withCredentials = false;
     this.resource_types = [];
 
-    this.default_headers = { 'Content-Type': 'application/json' };
-
-    this.keystone_endpoint = null;
-    this.url = this.sanitize_url(instanceSettings.url);
-
     const jsonData = instanceSettings.jsonData ?? ({} as GnocchiDataSourceOptions);
-    this.auth_mode = jsonData.mode;
     this.project = jsonData.project;
     this.username = jsonData.username;
-    this.password = jsonData.password;
-    this.roles = jsonData.roles;
     this.domain = jsonData.domain || 'default';
 
-    if (!this.roles) {
-      this.roles = 'admin';
-    }
+    this.resourcesBase = `/api/datasources/uid/${instanceSettings.uid}/resources/`;
 
-    if (instanceSettings.basicAuth || instanceSettings.withCredentials) {
-      this.withCredentials = true;
-    }
-
-    if (instanceSettings.basicAuth) {
-      this.default_headers['Authorization'] = instanceSettings.basicAuth;
-    } else if (this.auth_mode === 'token') {
-      this.default_headers['X-Auth-Token'] = jsonData.token;
-    } else if (this.auth_mode === 'noauth') {
-      this.default_headers['X-Project-Id'] = this.project;
-      this.default_headers['X-User-Id'] = this.username;
-      this.default_headers['X-Domain-Id'] = this.domain;
-      this.default_headers['X-Roles'] = this.roles;
-    } else if (this.auth_mode === 'keystone') {
-      this.url = null;
-      this.keystone_endpoint = this.sanitize_url(instanceSettings.url);
-    }
+    // Keystone auth, password, token caching, and Gnocchi URL discovery all
+    // live in the Go backend (pkg/plugin/keystone.go + pkg/plugin/gnocchi.go).
+    // The frontend issues v1/* requests via this.callBackend(), which hits
+    // /api/datasources/uid/<uid>/resources/v1/...; Grafana forwards through
+    // CallResource to the backend, which adds X-Auth-Token and proxies to
+    // Gnocchi server-side. Same-origin → no CORS, no mixed content.
   }
 
   ////////////////
@@ -734,10 +709,6 @@ export class GnocchiDatasource extends DataSourceApi<GnocchiQuery, GnocchiDataSo
     return mandatory.length === 0;
   }
 
-  sanitize_url(url: string): string {
-    return url[url.length - 1] !== '/' ? url + '/' : url;
-  }
-
   buildAttributeParam(value_attribute: string, display_attribute: string): string[] {
     const m1 = _.map(display_attribute.match(/\$[^\$\s{}]+/g) || [], (name: string) => name.slice(1));
     const m2 = _.map(display_attribute.match(/\${[^\$\s{}]+}/g) || [], (name: string) => name.slice(2, -1));
@@ -747,36 +718,30 @@ export class GnocchiDatasource extends DataSourceApi<GnocchiQuery, GnocchiDataSo
   //////////////////////
   /// HTTP layer
   //////////////////////
+  //
+  // All Gnocchi traffic flows through the Go backend via Grafana's
+  // CallResource RPC: this.getResource('v1/...') and this.postResource(...)
+  // are inherited from DataSourceApi and resolve to
+  //   /api/datasources/uid/<uid>/resources/v1/...
+  // on the same origin as Grafana. The Go backend handles Keystone auth,
+  // attaches X-Auth-Token, and forwards to the upstream Gnocchi API.
 
   private async _gnocchi_request<T = any>(additionalOptions: Partial<GnocchiRequestOptions> & { url: string }): Promise<T> {
-    if (this.keystone_endpoint !== null && this.url === null) {
-      await this._keystone_auth_request();
-    }
-
     const options: GnocchiRequestOptions = {
       method: 'GET',
-      headers: this.default_headers,
       ...additionalOptions,
-      url: this.url ? this.url + additionalOptions.url : additionalOptions.url,
     };
-
     try {
       return await this._do_fetch<T>(options);
     } catch (err: any) {
-      if (err.status === 401 && this.keystone_endpoint !== null) {
-        // Token expired — re-authenticate once and retry
-        await this._keystone_auth_request();
-        const retryOptions = { ...options, url: this.url + additionalOptions.url, headers: this.default_headers };
-        return this._do_fetch<T>(retryOptions);
-      }
       throw this._normalize_error(err);
     }
   }
 
   private async _do_fetch<T>(options: GnocchiRequestOptions): Promise<T> {
-    let url = options.url;
+    // Strip any leading slash so callers can pass either 'v1/...' or '/v1/...'.
+    let path = (options.url || '').replace(/^\/+/, '');
 
-    // Build query string from params object, supporting array values
     if (options.params) {
       const qs = new URLSearchParams();
       for (const [key, value] of Object.entries(options.params)) {
@@ -788,93 +753,29 @@ export class GnocchiDatasource extends DataSourceApi<GnocchiQuery, GnocchiDataSo
         }
       }
       const qsStr = qs.toString();
-      if (qsStr) { url += '?' + qsStr; }
+      if (qsStr) { path += '?' + qsStr; }
     }
 
+    const method = (options.method || 'GET').toUpperCase();
     try {
+      // The CallResource endpoint is at /api/datasources/uid/<uid>/resources/.
+      // Grafana routes any request under this path to the plugin's Go backend
+      // CallResource handler, which the /v1/* mux owns end-to-end. This is
+      // exactly what DataSourceWithBackend.getResource/postResource do —
+      // we inline it because GnocchiDatasource extends DataSourceApi (no
+      // base-class change in this PR) and DataSourceApi doesn't expose them.
       const response = await lastValueFrom(getBackendSrv().fetch<T>({
-        url,
-        method: options.method || 'GET',
-        headers: options.headers ?? this.default_headers,
-        data: options.data,
-        credentials: this.withCredentials ? 'include' : 'same-origin',
+        url: this.resourcesBase + path,
+        method,
+        data: method === 'GET' || method === 'HEAD' ? undefined : (options.data ?? {}),
       }));
       return response.data;
     } catch (err: any) {
       if (err.status !== undefined) {
         throw { status: err.status, statusText: err.statusText, data: err.data };
       }
-      throw { message: `Gnocchi is unreachable or CORS is misconfigured (detail: ${err})` };
+      throw { message: `Gnocchi backend call failed (detail: ${err?.message ?? err})` };
     }
-  }
-
-  private async _keystone_auth_request(): Promise<void> {
-    const authBody = {
-      auth: {
-        identity: {
-          methods: ['password'],
-          password: {
-            user: {
-              name: this.username,
-              password: this.password,
-              domain: { id: this.domain },
-            },
-          },
-        },
-        scope: {
-          project: {
-            domain: { id: this.domain },
-            name: this.project,
-          },
-        },
-      },
-    };
-
-    let response: any;
-    try {
-      response = await lastValueFrom(getBackendSrv().fetch<any>({
-        url: this.keystone_endpoint + 'v3/auth/tokens',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        data: authBody,
-      }));
-    } catch (err: any) {
-      if (err.status !== undefined) {
-        let message = `Keystone error: (${err.status} ${err.statusText})`;
-        if (err.data?.error?.message) {
-          message += ' ' + err.data.error.message;
-        }
-        throw { message };
-      }
-      throw { message: 'Keystone is unreachable or CORS is misconfigured.' };
-    }
-
-    const h = response.headers;
-    const token = typeof h?.get === 'function' ? h.get('x-subject-token') : h?.['x-subject-token'];
-    this.default_headers['X-Auth-Token'] = token ?? '';
-
-    let gnocchiFound = false;
-    for (const service of response.data.token.catalog as any[]) {
-      if (service.type === 'metric') {
-        for (const endpoint of service.endpoints as any[]) {
-          if (endpoint.interface === 'public') {
-            gnocchiFound = true;
-            break;
-          }
-        }
-        break;
-      }
-    }
-
-    if (!gnocchiFound) {
-      throw { message: "'metric' endpoint not found in Keystone catalog" };
-    }
-
-    // Stay on the relative proxy base so all Gnocchi requests go through the same
-    // /api/datasources/proxy/uid/<uid>/ path. Apache ProxyPassMatch then routes
-    // /v1/* to Gnocchi server-side. Using the catalog's direct URL would make the
-    // browser call Gnocchi directly, causing CORS and mixed-content failures.
-    this.url = this.keystone_endpoint;
   }
 
   private _normalize_error(err: any): GnocchiError {

@@ -28,3 +28,7 @@ src/.baseDir.ts
 
 # Plugin build output (webpack + mage write here at build time)
 dist/
+
+# Go workspace files (none committed)
+go.work
+go.work.sum
