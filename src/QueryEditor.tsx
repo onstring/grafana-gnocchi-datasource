@@ -54,7 +54,7 @@ const DEFAULT_QUERY: Partial<GnocchiQuery> = {
 };
 
 // ---------------------------------------------------------------------------
-// Validation — mirrors ValidateTarget() from query_ctrl.ts
+// Validation — mirrors ValidateTarget() from the former Angular query controller
 // ---------------------------------------------------------------------------
 
 function validateQuery(query: GnocchiQuery, cacheReady: boolean): string[] {
@@ -265,7 +265,7 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
                   onChange={v => handleSetGroupBy(i, v)}
                 />
               ))}
-              <Button variant="secondary" size="sm" icon="plus" onClick={handleAddGroupBy} />
+              <Button variant="secondary" size="sm" icon="plus" aria-label="Add group by" onClick={handleAddGroupBy} />
             </div>
           </InlineField>
         </InlineFieldRow>
