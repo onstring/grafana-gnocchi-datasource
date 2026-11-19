@@ -265,7 +265,11 @@ export class GnocchiDatasource extends DataSourceApi<GnocchiQuery, GnocchiDataSo
   _retrieve_aggregates(user_label: string, reqs: any): Promise<any> {
     reqs = this._strip_nulls_from_req(reqs);
     return this._gnocchi_request<any>(reqs).then((result) => {
-      if (result.search === undefined) {
+      // Gnocchi shapes the answer by what the REQUEST asked: with a search the
+      // measures are keyed resource id -> metric name -> aggregation, without
+      // one they are keyed metric id -> aggregation. The response itself
+      // carries no 'search' key, so decide from the request, as 1.7.1 did.
+      if (reqs.data === undefined || reqs.data.search === undefined) {
         const metrics: Record<string, any> = {};
         _.forEach(result.references, (metric: any) => {
           metrics[metric.id] = metric;
