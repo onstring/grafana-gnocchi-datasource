@@ -27,12 +27,13 @@
     ],
     "screenshots": [
     ],
-    "version": "1.7.1",
-    "updated": "2018-03-20"
+    "version": "2.0.1",
+    "updated": "2026-11-19"
   },
 
   "dependencies": {
     "grafanaVersion": "10.0.0",
+    "grafanaDependency": ">=10.0.0",
     "plugins": []
   }
 }
